@@ -1,0 +1,10 @@
+{
+  "name": "pi-subagents-lean",
+  "version": "0.1.0",
+  "description": "Lean model-facing surface over the pi-subagents engine: two tools (subagent_spawn, subagent_runs), policy as code, config-driven roles, no defensive prompt slop.",
+  "license": "MIT",
+  "keywords": ["pi-package", "pi", "extension", "subagents", "delegation"],
+  "pi": {
+    "extensions": ["./extensions/index.ts"]
+  }
+}

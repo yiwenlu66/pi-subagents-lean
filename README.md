@@ -1,0 +1,105 @@
+# pi-subagents-lean
+
+A lean model-facing surface over the [pi-subagents](https://www.npmjs.com/package/pi-subagents)
+engine. pi-subagents provides a solid runtime — async child sessions, native
+completion wakes, resume, worktrees, cost accounting — wrapped in an 80-parameter
+tool with kilobytes of defensive prompt prose. This package keeps the engine and
+replaces the surface: two small tools whose policy is enforced in code rather
+than lectured to the model.
+
+Install:
+
+```bash
+pi install git:github.com/yiwenlu66/pi-subagents-lean
+```
+
+Requires pi-subagents to be installed as well (the engine). The stock `subagent`
+tool is hidden from the active tool set; `bg_wait` and `subagent_supervisor`
+remain. In child sessions (`PI_SUBAGENT_CHILD=1`) this extension does nothing.
+
+## Tools
+
+```typescript
+subagent_spawn({
+  agent?: string,      // configured agent name (see Roles); required unless script
+  task?: string,       // the complete brief; the child's only user message
+  model?: string,      // provider/id, optional :thinking suffix; passed through
+  output?: string,     // durable output path; passed through
+  worktree?: boolean,  // managed git worktree isolation
+  cwd?: string,
+  script?: string,     // advanced: inline pi-subagents workflow script
+  args?: object,       // plain JSON, exposed to the script as frozen `args`
+}) -> { runId: string, asyncDir: string }
+
+subagent_runs({
+  id?: string,         // omit with op=status for a session overview
+  op: "status" | "steer" | "stop" | "resume",
+  message?: string,    // required for steer/resume
+}) -> pi-subagents RPC result
+```
+
+`stop` is terminal (upstream semantics); `resume` continues a finished child
+with a follow-up. Launches are always fresh-context and async — there is no
+blocking mode, no wait tool, and no timeout parameter. The schema rejects every
+knob the façade chooses not to expose (timeouts, budgets, acceptance, gates,
+fork/sync context).
+
+## Roles are configuration
+
+The `agent` parameter's description is built at load time from the same agent
+definition files pi-subagents discovers (embedded `.md` frontmatter plus
+`.frontmatter` siblings; user agents directory, then project `.pi/agents` /
+`.agents`). Editing those files changes the tool surface — this package
+hardcodes no role names.
+
+If no role named `blank` is defined anywhere, the extension registers one at
+runtime through pi-subagents' runtime-agent API: a role-less agent with no
+pinned model, for tasks whose brief is the entire contract. A user-defined
+`blank` always wins.
+
+## Workflow scripts (advanced)
+
+`script` exposes the pi-subagents workflow engine for orchestration whose
+control flow should be deterministic code (conditional retries, aggregation,
+steering a live child). The parameter description carries the load-bearing
+sandbox rules and points at the authoritative reference — pi-subagents'
+`docs/workflows.md` ("Scripted workflows"). Example:
+
+```js
+const scan = await runs.run("scan", { agent: "runner", task: "List entry points" });
+const reviews = await runs.all([
+  { key: "a", agent: "critic", task: "Review correctness: " + scan.output },
+  { key: "b", agent: "critic", task: "Review scope: " + scan.output },
+]);
+return reviews.map((r) => r.output).join("\n---\n");
+```
+
+## How it works
+
+All launches and controls go through pi-subagents' versioned in-process RPC
+(`subagents:rpc:v1`), whose `spawn` uses the same executor as the stock tool.
+Run artifacts, lifecycle status files, and native completion messages remain
+entirely package-produced — integrations that read pi-subagents' on-disk
+protocol (status.json lifecycle records, completion custom messages) are
+unaffected. Mutations are never retried after dispatch; cancellation and bridge
+failures surface as explicit errors, never silent fallbacks.
+
+Recommended pi-subagents config (`~/.pi/agent/extensions/subagent/config.json`):
+
+```json
+{ "toolActivation": "eager" }
+```
+
+`eager` disables the package's dynamic loader, which would otherwise re-expose
+the stock tool; this extension then removes `subagent`/`subagents_enable` from
+the active set on every session lifecycle event.
+
+## Maintenance
+
+Implemented against Pi 1.0.2 / pi-subagents 0.75.0. After a pi-subagents
+upgrade, re-verify the RPC seam: launch, native wake, tool hiding, controls,
+fanout, and artifact equivalence. Unit tests:
+
+```bash
+node --test extensions/rpc.test.mjs
+```
