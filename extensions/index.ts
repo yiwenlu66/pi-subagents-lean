@@ -85,6 +85,43 @@ function agentParamDescription() {
   return `Which configured agent to run: ${list}`;
 }
 
+function jevResolvedModel(asyncDir: string): { full: string; level?: string } | undefined {
+  try {
+    const lines = fs.readFileSync(path.join(asyncDir, "events.jsonl"), "utf8").split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (!line.includes("jev-auto-model:routed:v1")) continue;
+      const data = JSON.parse(line).entry?.data;
+      if (data?.provider && data?.modelId) {
+        return { full: `${data.provider}/${data.modelId}`, level: data.level };
+      }
+    }
+  } catch {}
+  return undefined;
+}
+
+function annotateJevRouting(text: string): string {
+  // Status blocks carry "Dir: <asyncDir>"; resolve each block's routing marker and
+  // rewrite "(jev-auto/... · thinking X)" to the model the child actually selected.
+  const resolvedByDir = new Map<string, { full: string; level?: string }>();
+  for (const match of text.matchAll(/^Dir: (\S+)$/gm)) {
+    const resolved = jevResolvedModel(match[1]);
+    if (resolved) resolvedByDir.set(match[1], resolved);
+  }
+  if (resolvedByDir.size === 0) return text;
+  const fallback = resolvedByDir.size === 1 ? [...resolvedByDir.values()][0] : undefined;
+  const blocks = text.split(/(?=^Run: )/m);
+  return blocks.map((block) => {
+    if (!block.includes("auto-jev-")) return block;
+    const dir = /^Dir: (\S+)$/m.exec(block)?.[1];
+    const resolved = (dir && resolvedByDir.get(dir)) || fallback;
+    if (!resolved) return block;
+    const shown = `${resolved.full} · thinking ${resolved.level ?? "?"} (jev-routed)`;
+    return block.replace(/\(?(?:jev-auto\/)?auto-jev-(?:main|subagent)( · thinking \w+)?\)?/g, (m) =>
+      m.startsWith("(") ? `(${shown})` : shown);
+  }).join("");
+}
+
 export default function (pi: ExtensionAPI) {
   if (process.env.PI_SUBAGENT_CHILD === "1") return;
 
@@ -138,7 +175,15 @@ export default function (pi: ExtensionAPI) {
     }, { additionalProperties: false }),
     async execute(_id, input, signal) {
       const data = await rpc.request(input.op, controlParams(input), signal);
-      return { content: [{ type: "text", text: data.text ?? JSON.stringify(data) }], details: data };
+      let text = data.text ?? JSON.stringify(data);
+      // pi-subagents projects the launch-time model; children on a jev-auto placeholder
+      // route themselves after launch. Rewrite the display to the resolved model using
+      // the routing marker the child appends to its event stream.
+      if (input.op === "status" && text.includes("auto-jev-")) {
+        process.stderr.write("[lean] annotating jev routing in status output\n");
+        text = annotateJevRouting(text);
+      }
+      return { content: [{ type: "text", text }], details: data };
     },
   });
 }
