@@ -126,12 +126,17 @@ export default function (pi: ExtensionAPI) {
   if (process.env.PI_SUBAGENT_CHILD === "1") return;
 
   const rpc = createRpcClient(pi.events);
-  const hidden = new Set(["subagent", "subagents_enable"]);
+  // bg_wait is hidden in the root session: this surface has no blocking mode, and an
+  // interactive root already receives completions as native wakes, so an in-turn wait
+  // only holds the turn hostage. Child sessions (early return above) keep it — their
+  // runtime installs no native notifier, so blocking is the only way they can collect
+  // their own descendants before synthesizing.
+  const hidden = new Set(["subagent", "subagents_enable", "bg_wait"]);
   function selectTools() {
     const available = new Set(pi.getAllTools().map((tool) => tool.name));
     const next = [...new Set([
       ...pi.getActiveTools().filter((name) => !hidden.has(name)),
-      ...["subagent_spawn", "subagent_runs", "bg_wait", "subagent_supervisor"].filter((name) => available.has(name)),
+      ...["subagent_spawn", "subagent_runs", "subagent_supervisor"].filter((name) => available.has(name)),
     ])];
     if (next.join("\0") !== pi.getActiveTools().join("\0")) pi.setActiveTools(next);
   }

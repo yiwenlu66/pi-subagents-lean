@@ -14,8 +14,11 @@ pi install git:github.com/yiwenlu66/pi-subagents-lean
 ```
 
 Requires pi-subagents to be installed as well (the engine). The stock `subagent`
-tool is hidden from the active tool set; `bg_wait` and `subagent_supervisor`
-remain. In child sessions (`PI_SUBAGENT_CHILD=1`) this extension does nothing.
+tool and the upstream `bg_wait` wait tool are hidden from the active tool set;
+`subagent_supervisor` remains. In child sessions (`PI_SUBAGENT_CHILD=1`) this
+extension does nothing, so children keep `bg_wait` — their runtime installs no
+native completion notifier, and a child that spawns descendants has no other way
+to collect their results inside its single turn.
 
 ## Tools
 
