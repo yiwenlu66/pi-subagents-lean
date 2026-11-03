@@ -43,9 +43,32 @@ subagent_runs({
 
 `stop` is terminal (upstream semantics); `resume` continues a finished child
 with a follow-up. Launches are always fresh-context and async — there is no
-blocking mode, no wait tool, and no timeout parameter. The schema rejects every
-knob the façade chooses not to expose (timeouts, budgets, acceptance, gates,
-fork/sync context).
+blocking mode and no wait tool. The schema rejects every knob the façade chooses
+not to expose (timeouts, budgets, acceptance, gates, fork/sync context).
+
+## Runtime deadline is policy, not a knob
+
+pi-subagents' own backstop for a plain async launch is 30 minutes, and expiry is
+terminal: the child is killed mid-tool and its partial output becomes the run's
+result. Real runs on this surface hit that wall (`Subagent timed out after
+1800000ms.`), so the façade hardcodes a **60-minute run deadline**
+(`ASYNC_RUN_TIMEOUT_MS` in `extensions/rpc.mjs`) on every single-agent launch.
+There is no caller-facing timeout parameter, and the spawn whitelist discards any
+`timeoutMs`/`maxRuntimeMs` a caller smuggles in — the main agent can neither
+shorten nor extend it.
+
+Scripted workflows deliberately keep pi-subagents' composite semantics: their top
+level stays unbounded and each child is bounded separately (its agent's
+`timeoutMs`, else the package's 30-minute child default). A run-level deadline
+there would cap multi-step orchestration that runs fine today, so a step that
+needs longer sets `timeoutMs` on that `runs.run(...)` call inside the script.
+
+Verify what a run actually got from the status record:
+
+```bash
+python3 -c "import json;d=json.load(open('<asyncDir>/status.json'));print(d['timeoutMs'], d['deadlineAt']-d['startedAt'])"
+# single-agent launch -> 3600000 ~3600000 ; scripted workflow -> None
+```
 
 ## Roles are configuration
 

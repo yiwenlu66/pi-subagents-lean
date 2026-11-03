@@ -2,6 +2,17 @@ import { randomUUID } from "node:crypto";
 
 const PREFIX = "subagents:rpc:v1";
 
+/** Async single-agent run deadline, in milliseconds.
+ *
+ *  pi-subagents falls back to a 30-minute backstop for a plain async launch when
+ *  neither the request nor the agent sets one, and expiry is terminal: the child
+ *  is killed mid-tool and its partial output becomes the run's result. Real runs
+ *  here hit that limit ("Subagent timed out after 1800000ms."), so this surface
+ *  raises the policy to 60 minutes. It is deliberately not a caller knob: the
+ *  tool schema exposes no timeout parameter and the spawn whitelist drops any
+ *  value a caller smuggles in. */
+export const ASYNC_RUN_TIMEOUT_MS = 60 * 60 * 1000;
+
 /** Only readiness probes are retried. A dispatched mutation is never replayed. */
 export function createRpcClient(events) {
   let ready = false;
@@ -71,6 +82,11 @@ export function spawnParams(input) {
   }
   // Whitelist fields rather than forwarding arbitrary caller properties.
   const params = { context: "fresh", async: true };
+  // A scripted workflow is a composite: pi-subagents leaves its top level
+  // unbounded and bounds each child separately, so a run-level deadline here
+  // would cap multi-step orchestration that runs fine today. Only the plain
+  // single-agent async launch carries the 60-minute deadline.
+  if (input.script === undefined) params.timeoutMs = ASYNC_RUN_TIMEOUT_MS;
   const keys = input.script !== undefined
     ? ["script", "args", "model", "cwd", "worktree"]
     : ["agent", "task", "model", "output", "worktree", "cwd"];

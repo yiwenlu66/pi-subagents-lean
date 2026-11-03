@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRpcClient, spawnParams, controlParams } from "./rpc.mjs";
+import { createRpcClient, spawnParams, controlParams, ASYNC_RUN_TIMEOUT_MS } from "./rpc.mjs";
 
 function bus() {
   const listeners = new Map();
@@ -30,10 +30,22 @@ function bridge(events, calls) {
 
 test("strict fresh async launch whitelist and conditional requirements", () => {
   assert.deepEqual(spawnParams({ agent: "runner", task: "OK", context: "fork", async: false, timeoutMs: 2, acceptance: {}, model: "p/m:high", output: "x", cwd: "/tmp", worktree: false }), {
-    agent: "runner", task: "OK", context: "fresh", async: true, model: "p/m:high", output: "x", cwd: "/tmp", worktree: false,
+    agent: "runner", task: "OK", context: "fresh", async: true, timeoutMs: ASYNC_RUN_TIMEOUT_MS, model: "p/m:high", output: "x", cwd: "/tmp", worktree: false,
   });
   assert.deepEqual(spawnParams({ script: "return 1", args: { a: 1 } }), { script: "return 1", args: { a: 1 }, context: "fresh", async: true });
+  assert.deepEqual(spawnParams({ script: "return 1" }), { script: "return 1", context: "fresh", async: true });
   for (const input of [{}, { agent: "runner" }, { agent: " ", task: "OK" }, { task: "OK" }, { script: " " }, { script: "return 1", task: "OK" }, { script: "return 1", agent: "runner" }]) assert.throws(() => spawnParams(input));
+});
+
+test("single-agent launches carry the hardcoded 60-minute deadline; callers cannot set it", () => {
+  assert.equal(ASYNC_RUN_TIMEOUT_MS, 3_600_000);
+  for (const smuggled of [{ timeoutMs: 1 }, { timeoutMs: 2_147_483_647 }, { maxRuntimeMs: 5 }, { checkpointBeforeDeadlineMs: 1 }]) {
+    assert.equal(spawnParams({ agent: "runner", task: "OK", ...smuggled }).timeoutMs, ASYNC_RUN_TIMEOUT_MS);
+    assert.equal(spawnParams({ agent: "runner", task: "OK", ...smuggled }).maxRuntimeMs, undefined);
+  }
+  // Composites stay unbounded at the top level; pi-subagents bounds each child itself.
+  const scripted = spawnParams({ script: "return runs.run('a', { agent: 'runner', task: 'x' })" });
+  assert.equal("timeoutMs" in scripted, false);
 });
 
 test("control mapping forwards only required message and target", () => {
