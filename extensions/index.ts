@@ -158,7 +158,7 @@ export default function (pi: ExtensionAPI) {
       worktree: Type.Optional(Type.Boolean({ description: "Isolate the child in a managed git worktree" })),
       cwd: Type.Optional(Type.String()),
       script: Type.Optional(Type.String({ description: "Advanced multi-child orchestration: inline pi-subagents workflow script — a JS statement body in a sandbox with runs.run/runs.all/runs.steer and no fs/shell. Mutually exclusive with agent/task. BEFORE composing one, read the scripted-workflows reference with your read tool: ~/.pi/agent/npm/node_modules/pi-subagents/docs/workflows.md. Load-bearing rules: top-level await only; no nested async functions/arrows/methods; await runs.run(key,{agent,task}) before reading .output; runs.all resolves to an ordered array, not a key map; explicit return for the result." })),
-      args: Type.Optional(Type.Record(Type.String(), Type.Any(), { description: "Plain-JSON arguments exposed to a workflow script as frozen `args`; no secrets" })),
+      args: Type.Optional(Type.Object({}, { additionalProperties: true, description: "Plain-JSON arguments exposed to a workflow script as frozen `args`; no secrets" })),
     }, { additionalProperties: false }),
     async execute(_id, input, signal) {
       const data = await rpc.request("spawn", spawnParams(input), signal);
