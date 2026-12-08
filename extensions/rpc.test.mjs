@@ -53,8 +53,9 @@ test("control mapping forwards only required message and target", () => {
     assert.throws(() => controlParams({ id: "run", op }));
     assert.throws(() => controlParams({ id: "run", op, message: " " }));
     assert.throws(() => controlParams({ op }));
-    assert.deepEqual(controlParams({ id: "run", op, message: "hello", timeoutMs: 1 }), { id: "run", message: "hello" });
   }
+  assert.deepEqual(controlParams({ id: "run", op: "steer", message: "hello", timeoutMs: 1 }), { id: "run", message: "hello" });
+  assert.deepEqual(controlParams({ id: "run", op: "resume", message: "hello", timeoutMs: 1 }), { id: "run", message: "hello", timeoutMs: ASYNC_RUN_TIMEOUT_MS });
   assert.throws(() => controlParams({ op: "stop" }));
   assert.deepEqual(controlParams({ id: "run", op: "stop", message: "ignored" }), { id: "run" });
   assert.deepEqual(controlParams({ op: "status" }), {});

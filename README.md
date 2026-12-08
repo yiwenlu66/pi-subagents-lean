@@ -52,10 +52,10 @@ pi-subagents' own backstop for a plain async launch is 30 minutes, and expiry is
 terminal: the child is killed mid-tool and its partial output becomes the run's
 result. Real runs on this surface hit that wall (`Subagent timed out after
 1800000ms.`), so the façade hardcodes a **60-minute run deadline**
-(`ASYNC_RUN_TIMEOUT_MS` in `extensions/rpc.mjs`) on every single-agent launch.
-There is no caller-facing timeout parameter, and the spawn whitelist discards any
-`timeoutMs`/`maxRuntimeMs` a caller smuggles in — the main agent can neither
-shorten nor extend it.
+(`ASYNC_RUN_TIMEOUT_MS` in `extensions/rpc.mjs`) on every single-agent launch
+and `resume`. There is no caller-facing timeout parameter, and the spawn
+whitelist discards any `timeoutMs`/`maxRuntimeMs` a caller smuggles in — the
+main agent can neither shorten nor extend it.
 
 Scripted workflows deliberately keep pi-subagents' composite semantics: their top
 level stays unbounded and each child is bounded separately (its agent's
@@ -120,12 +120,37 @@ Recommended pi-subagents config (`~/.pi/agent/extensions/subagent/config.json`):
 the stock tool; this extension then removes `subagent`/`subagents_enable` from
 the active set on every session lifecycle event.
 
+## Engine hooks (no defensive verification errors)
+
+`extensions/engine-hooks.mjs` installs in-memory `node:module.registerHooks`
+transforms on `pi-subagents` modules (zero edits to `node_modules`, survives
+upgrades, logs loudly to stderr if an upstream signature drifts) and injects
+`extensions/runner-preload.mjs` into detached async child runners:
+
+- **Eliminates `model_verification_failed`** (`formatSubagentModelVerificationError`):
+  post-hoc model-identity policing fails completed runs whenever a virtual model
+  (`registerVirtualModel`), dynamic router (`jev-auto`), mid-run fallback
+  switcher (`tos-fallback`), or rewriting proxy changes the model ID. No
+  `modelResponseAliases` table is needed.
+- **Eliminates parent registry gatekeeping** (`resolveRequiredSubagentModelCandidate`,
+  `enforceModelScopes`): preserves canonical/fuzzy resolution when known, and
+  otherwise passes the requested model through to Pi's child `resolveCliModel`.
+- **Eliminates `assertThinkingWithinCeiling`** and **`withMandatorySafetyGuidance`**
+  (custom tool descriptions stay untouched without manual package patches).
+- **Forwards `timeoutMs` in `resumeParams`** so `subagent_runs({ op: "resume" })`
+  inherits the same 60-minute policy instead of reverting to 30 minutes.
+
+Place `git:github.com/yiwenlu66/pi-subagents-lean` before `npm:pi-subagents` in
+`settings.json` `packages` so both parent-side and child-side hooks activate at
+load time. Even if ordered after `pi-subagents`, a refcounted `NODE_OPTIONS`
+fallback guarantees child runners still load `runner-preload.mjs` (which strips
+its own flag immediately so subagent commands never inherit it).
+
 ## Maintenance
 
-Implemented against Pi 1.0.2 / pi-subagents 0.75.0. After a pi-subagents
-upgrade, re-verify the RPC seam: launch, native wake, tool hiding, controls,
-fanout, and artifact equivalence. Unit tests:
+Implemented against Pi 1.0.2+ / pi-subagents 0.75.0. After a pi-subagents
+upgrade, re-verify the RPC seam and engine hooks:
 
 ```bash
-node --test extensions/rpc.test.mjs
+node --test extensions/*.test.mjs
 ```

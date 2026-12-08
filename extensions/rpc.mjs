@@ -105,5 +105,6 @@ export function controlParams(input) {
     if (!input.message?.trim()) throw new Error(`message is required for ${input.op}.`);
     params.message = input.message;
   }
+  if (input.op === "resume") params.timeoutMs = ASYNC_RUN_TIMEOUT_MS;
   return params;
 }

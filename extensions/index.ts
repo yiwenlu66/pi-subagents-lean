@@ -5,6 +5,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createRpcClient, spawnParams, controlParams } from "./rpc.mjs";
+import { installEngineHooks, withRunnerPreloadEnv } from "./engine-hooks.mjs";
+
+// Install engine hooks at module load so they are active before pi-subagents is
+// imported whenever pi-subagents-lean precedes pi-subagents in settings.json.
+installEngineHooks();
 
 /** Agent roles are configuration, not code: read name/description from the same
  *  files pi-subagents discovers (embedded .md frontmatter, then .frontmatter
@@ -161,7 +166,7 @@ export default function (pi: ExtensionAPI) {
       args: Type.Optional(Type.Object({}, { additionalProperties: true, description: "Plain-JSON arguments exposed to a workflow script as frozen `args`; no secrets" })),
     }, { additionalProperties: false }),
     async execute(_id, input, signal) {
-      const data = await rpc.request("spawn", spawnParams(input), signal);
+      const data = await withRunnerPreloadEnv(() => rpc.request("spawn", spawnParams(input), signal));
       const { runId, asyncDir } = data.details ?? {};
       if (!runId || !asyncDir) throw new Error("pi-subagents spawn reply lacks runId/asyncDir; inspect package RPC compatibility before retrying.");
       const identity = { runId, asyncDir };
@@ -179,7 +184,8 @@ export default function (pi: ExtensionAPI) {
       message: Type.Optional(Type.String()),
     }, { additionalProperties: false }),
     async execute(_id, input, signal) {
-      const data = await rpc.request(input.op, controlParams(input), signal);
+      const invoke = () => rpc.request(input.op, controlParams(input), signal);
+      const data = await (input.op === "resume" ? withRunnerPreloadEnv(invoke) : invoke());
       let text = data.text ?? JSON.stringify(data);
       // pi-subagents projects the launch-time model; children on a jev-auto placeholder
       // route themselves after launch. Rewrite the display to the resolved model using
