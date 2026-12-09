@@ -84,6 +84,13 @@ test("all hooks match installed pi-subagents without warnings", { skip: !HAS_INS
     "src/shared/thinking-ceiling.js",
     "src/extension/tool-description.js",
     "src/extension/rpc.js",
+    "src/runs/shared/acceptance.js",
+    "src/runs/shared/mutation-evidence.js",
+    "src/runs/background/subagent-runner.js",
+    "src/runs/background/chain-append.js",
+    "src/shared/utils.js",
+    "src/runs/foreground/execution.js",
+    "src/runs/shared/run-history.js",
     "src/runs/background/async-execution.js",
   ];
   for (const rel of files) {
@@ -103,6 +110,10 @@ test("runner-preload neutralizes defensive errors and strips NODE_OPTIONS in a r
   const modelResUrl = pathToFileURL(path.join(INSTALLED_PI_SUBAGENTS, "src/runs/shared/model-resolution.js")).href;
   const ceilingUrl = pathToFileURL(path.join(INSTALLED_PI_SUBAGENTS, "src/shared/thinking-ceiling.js")).href;
   const descUrl = pathToFileURL(path.join(INSTALLED_PI_SUBAGENTS, "src/extension/tool-description.js")).href;
+  const acceptanceUrl = pathToFileURL(path.join(INSTALLED_PI_SUBAGENTS, "src/runs/shared/acceptance.js")).href;
+  const mutationUrl = pathToFileURL(path.join(INSTALLED_PI_SUBAGENTS, "src/runs/shared/mutation-evidence.js")).href;
+  const chainAppendUrl = pathToFileURL(path.join(INSTALLED_PI_SUBAGENTS, "src/runs/background/chain-append.js")).href;
+  const utilsUrl = pathToFileURL(path.join(INSTALLED_PI_SUBAGENTS, "src/shared/utils.js")).href;
   const peerPreloadUrl = pathToFileURL(path.join(INSTALLED_PI_SUBAGENTS, "runner-peer-preload.mjs")).href;
 
   const script = `
@@ -110,6 +121,10 @@ test("runner-preload neutralizes defensive errors and strips NODE_OPTIONS in a r
     import * as mr from ${JSON.stringify(modelResUrl)};
     import * as tc from ${JSON.stringify(ceilingUrl)};
     import * as td from ${JSON.stringify(descUrl)};
+    import * as acc from ${JSON.stringify(acceptanceUrl)};
+    import * as mut from ${JSON.stringify(mutationUrl)};
+    import * as ca from ${JSON.stringify(chainAppendUrl)};
+    import * as u from ${JSON.stringify(utilsUrl)};
 
     // 1. Preload flag was stripped from NODE_OPTIONS (does not leak to child bash/node tools).
     assert.equal(process.env.NODE_OPTIONS, "--enable-source-maps");
@@ -153,6 +168,35 @@ test("runner-preload neutralizes defensive errors and strips NODE_OPTIONS in a r
     // 6. Custom tool description is not force-appended with safety guidance.
     const desc = td.buildSubagentToolDescription({ toolDescriptionMode: "custom" }, { agentDir: ${JSON.stringify(path.join(os.homedir(), ".pi", "agent"))} });
     assert.equal(desc.includes("SAFETY-CRITICAL"), false);
+
+    // 7. Default inferred acceptance is disabled (no prompt injection, no rejected ledger),
+    //    while explicit acceptance contracts still work.
+    const defaultAcc = acc.resolveEffectiveAcceptance({ agentName: "runner", task: "Reply OK", async: true });
+    assert.equal(defaultAcc.level, "none");
+    assert.deepEqual(defaultAcc.criteria, []);
+    assert.equal(acc.formatAcceptancePrompt(defaultAcc), "");
+    // Even a pre-serialized explicit:false attested contract (from fallback load order) is neutralized.
+    const fallbackInferred = { level: "attested", explicit: false, inferredReason: ["default lightweight attestation"], criteria: [{ id: "c1", must: "x", evidence: [], severity: "required" }], evidence: ["manual-notes"], verify: [], stopRules: [] };
+    assert.equal(acc.formatAcceptancePrompt(fallbackInferred), "");
+    const evaluated = await acc.evaluateAcceptance({ acceptance: fallbackInferred, output: "OK" });
+    assert.equal(evaluated.status, "not-required");
+    // Explicit acceptance remains active.
+    const explicitAcc = acc.resolveEffectiveAcceptance({ agentName: "runner", task: "Do work", explicit: { level: "attested", criteria: ["Check X"] } });
+    assert.equal(explicitAcc.level, "attested");
+    assert.equal(explicitAcc.explicit, true);
+    assert.match(acc.formatAcceptancePrompt(explicitAcc), /Acceptance Contract/);
+
+    // 8. Git mutation evidence hashing is disabled (no git subprocesses, clean unavailable shape).
+    const snap = mut.snapshotTrackedMutations("/nonexistent-dir-should-not-run-git");
+    assert.equal(snap.unavailable, "disabled by pi-subagents-lean");
+    const ev = mut.collectTrackedMutationEvidence(snap);
+    assert.equal(ev.attemptedMutation, false);
+    assert.equal(ev.unavailable, "disabled by pi-subagents-lean");
+
+    // 9. Prompt redaction is removed from status descriptions and foreground compaction.
+    assert.equal(ca.statusStepDescription("Inspect   auth\\nflow"), "Inspect auth flow");
+    const compacted = u.compactForegroundResult({ agent: "runner", task: "Real task brief", exitCode: 0, output: "OK" });
+    assert.equal(compacted.task, "Real task brief");
 
     console.log("ALL_CHILD_ASSERTIONS_PASSED");
   `;
